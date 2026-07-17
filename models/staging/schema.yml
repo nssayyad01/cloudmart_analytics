@@ -1,35 +1,223 @@
 version: 2
 
 models:
+
   - name: stg_orders
+    description: >
+      One row per order, cleaned and filtered to purchases from 2017
+      onward. Includes derived delivery performance metrics.
     columns:
       - name: order_id
+        description: Primary key for the order.
         tests:
           - unique
           - not_null
       - name: customer_id
+        description: Foreign key to stg_customers.
         tests:
           - not_null
+      - name: order_status
+        description: "Order lifecycle status, e.g. delivered, shipped, canceled."
+        tests:
+          - not_null
+      - name: purchased_at
+        description: Timestamp when the order was placed.
+        tests:
+          - not_null
+      - name: delivery_days
+        description: Number of days between purchase and delivery. Null if not yet delivered.
+      - name: is_on_time
+        description: True if delivered on or before the estimated delivery date. Null if not yet delivered.
 
   - name: stg_customers
+    description: One row per customer record, cleaned and standardized.
     columns:
       - name: customer_id
+        description: Primary key, unique per order placed.
         tests:
           - unique
           - not_null
+      - name: customer_unique_id
+        description: Stable identifier for the actual person across multiple orders.
+        tests:
+          - not_null
+      - name: zip_code
+        description: First 5 digits of the customer ZIP code.
+      - name: city
+        description: Customer city, casing normalized with INITCAP.
+      - name: state
+        description: Two-letter Brazilian state code, uppercased.
 
   - name: stg_order_items
+    description: >
+      One row per product line item within an order. Finer grain than
+      stg_orders — an order with 3 products produces 3 rows here.
     columns:
       - name: order_id
+        description: Foreign key to stg_orders.
+        tests:
+          - not_null
+      - name: order_item_id
+        description: Sequence number of the item within the order.
         tests:
           - not_null
       - name: product_id
+        description: Foreign key to stg_products.
+        tests:
+          - not_null
+      - name: seller_id
+        description: Foreign key to stg_sellers.
+        tests:
+          - not_null
+      - name: price
+        description: Item price in BRL, excluding freight.
+        tests:
+          - not_null
+      - name: freight_value
+        description: Shipping cost for this item in BRL.
+      - name: total_item_value
+        description: price + freight_value, the full cost of this line item.
+
+  - name: stg_order_payments
+    description: >
+      One or more payment transactions per order. Zero-value rows have
+      been filtered out as a data quality fix. An order can have
+      multiple rows if the customer split payment across methods.
+    columns:
+      - name: order_id
+        description: Foreign key to stg_orders.
+        tests:
+          - not_null
+      - name: payment_sequential
+        description: Sequence number when multiple payment methods are used.
+      - name: payment_type
+        description: "Payment method, e.g. credit_card, boleto, voucher."
+        tests:
+          - not_null
+      - name: payment_installments
+        description: Number of installments chosen by the customer.
+      - name: payment_value
+        description: Amount paid in this transaction in BRL. Always greater than 0.
         tests:
           - not_null
 
-  - name: stg_geolocation
+  - name: stg_order_reviews
+    description: >
+      One row per customer review. Not every order has a review, so
+      this table should always be left-joined from orders. review_id
+      is not globally unique — one review covers an entire order, not
+      a single product. See composite test at model level.
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - review_id
+              - order_id
     columns:
-      - name: zip_code
+      - name: review_id
+        description: >
+          Review identifier. Not globally unique — one review per order,
+          not per product. Unique in combination with order_id.
+        tests:
+          - not_null
+      - name: order_id
+        description: Foreign key to stg_orders.
+        tests:
+          - not_null
+      - name: review_score
+        description: Star rating from 1 to 5.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5]
+      - name: review_title
+        description: Optional short title left by the customer. Often null.
+      - name: review_text
+        description: Optional free-text review body. Often null.
+      - name: review_requested_at
+        description: Date the review request was sent to the customer.
+      - name: review_submitted_at
+        description: Date the customer actually submitted the review.
+
+  - name: stg_products
+    description: >
+      Product catalog with category and physical dimensions, passed
+      through with minimal cleaning. Category name is in Portuguese
+      here — translation to English happens downstream in
+      int_products_translated.
+    columns:
+      - name: product_id
+        description: Primary key for the product.
         tests:
           - unique
+          - not_null
+      - name: product_category_name
+        description: >
+          Category name in Portuguese. Some products have a null category
+          in the raw data — handled downstream via COALESCE in the
+          intermediate translation model.
+      - name: product_weight_g
+        description: Product weight in grams.
+      - name: product_length_cm
+        description: Product length in centimeters.
+      - name: product_height_cm
+        description: Product height in centimeters.
+      - name: product_width_cm
+        description: Product width in centimeters.
+      - name: product_photos_qty
+        description: Number of photos in the product listing.
+
+  - name: stg_sellers
+    description: >
+      One row per seller, cleaned and standardized. Structurally
+      identical to stg_customers since both are location entities.
+    columns:
+      - name: seller_id
+        description: Primary key for the seller.
+        tests:
+          - unique
+          - not_null
+      - name: zip_code
+        description: First 5 digits of the seller ZIP code.
+      - name: city
+        description: Seller city, casing normalized with INITCAP.
+      - name: state
+        description: Two-letter Brazilian state code, uppercased.
+
+  - name: stg_geolocation
+    description: >
+      One row per unique ZIP code, deduplicated from the raw table
+      which had ~52 lat/lng readings per ZIP on average (1,000,163
+      rows collapsed to ~19,015). Uses GROUP BY + AVG to produce one
+      representative coordinate per ZIP. Safe to join to customers or
+      sellers without row explosion.
+    columns:
+      - name: zip_code
+        description: First 5 digits of a Brazilian ZIP code. Unique in this model.
+        tests:
+          - unique
+          - not_null
+      - name: latitude
+        description: Average latitude across all readings for this ZIP code.
+      - name: longitude
+        description: Average longitude across all readings for this ZIP code.
+      - name: city
+        description: City name associated with this ZIP code.
+      - name: state
+        description: Two-letter Brazilian state code.
+
+  - name: stg_category_translation
+    description: >
+      Lookup table mapping Portuguese product category names to English.
+      71 rows, simple pass-through with column rename. Used downstream
+      in int_products_translated via LEFT JOIN.
+    columns:
+      - name: product_category_name
+        description: Category name in Portuguese. Join key back to stg_products.
+        tests:
+          - unique
+      - name: category_name_english
+        description: English translation of the category name.
+        tests:
           - not_null

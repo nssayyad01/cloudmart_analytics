@@ -1,0 +1,84 @@
+version: 2
+
+models:
+
+  - name: int_orders_enriched
+    description: >
+      Intermediate model joining stg_orders with aggregated order_items
+      and aggregated order_reviews. One row per order — same grain as
+      stg_orders. Item counts and revenue are pre-aggregated BEFORE
+      joining to prevent row duplication from the many-to-one
+      relationship between items and orders.
+    columns:
+      - name: order_id
+        description: Primary key — one row per order.
+        tests:
+          - unique
+          - not_null
+      - name: customer_id
+        description: Foreign key to stg_customers.
+        tests:
+          - not_null
+      - name: order_status
+        description: "Order lifecycle status, e.g. delivered, shipped, canceled."
+      - name: purchased_at
+        description: Timestamp when the order was placed.
+        tests:
+          - not_null
+      - name: approved_at
+        description: Timestamp when payment was approved.
+      - name: shipped_at
+        description: Timestamp when the order was handed to the logistics carrier.
+      - name: delivered_at
+        description: Timestamp when the order reached the customer. Null if undelivered.
+      - name: estimated_delivery_at
+        description: Estimated delivery date shown to the customer at purchase.
+      - name: delivery_days
+        description: Days between purchase and delivery. Null if not yet delivered.
+      - name: is_on_time
+        description: True if delivered on or before estimated date. Null if undelivered.
+      - name: revenue
+        description: Sum of item prices for this order, excluding freight.
+      - name: freight_revenue
+        description: Sum of freight values for all items in this order.
+      - name: total_revenue
+        description: Sum of total_item_value (price + freight) for all items.
+      - name: item_count
+        description: Number of line items in this order.
+      - name: avg_review_score
+        description: Average review score (1-5) for this order. Null if no review submitted.
+
+  - name: int_products_translated
+    description: >
+      Intermediate model joining stg_products with stg_category_translation
+      to produce English category names. Applies a three-level COALESCE
+      fallback: English name -> Portuguese name -> 'unknown'. The
+      category column is never null in the output. One row per product,
+      same grain as stg_products.
+    columns:
+      - name: product_id
+        description: Primary key for the product.
+        tests:
+          - unique
+          - not_null
+      - name: category
+        description: >
+          English product category name. Never null — falls back to
+          Portuguese name if no translation exists, then 'unknown'
+          if the product has no category at all.
+        tests:
+          - not_null
+      - name: product_name_length
+        description: Character count of the product name.
+      - name: product_description_length
+        description: Character count of the product description.
+      - name: product_photos_qty
+        description: Number of photos in the product listing.
+      - name: product_weight_g
+        description: Product weight in grams.
+      - name: product_length_cm
+        description: Product length in centimeters.
+      - name: product_height_cm
+        description: Product height in centimeters.
+      - name: product_width_cm
+        description: Product width in centimeters.

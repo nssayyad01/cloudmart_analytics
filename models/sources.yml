@@ -95,7 +95,8 @@ sources:
           - name: review_id
             description: Primary key for the review.
             tests:
-              - unique
+              - not_null
+            
           - name: order_id
             description: Foreign key to orders.
             tests:
