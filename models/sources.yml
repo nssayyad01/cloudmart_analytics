@@ -4,13 +4,176 @@ sources:
   - name: raw
     database: CLOUDMART_ANALYTICS_DB
     schema: RAW
+    description: >
+
     tables:
       - name: orders
+        description: Core fact table — one row per order placed on the platform.
+        columns:
+          - name: order_id
+            description: Primary key for the order.
+            tests:
+              - unique
+              - not_null
+          - name: customer_id
+            description: Foreign key to the customers table.
+            tests:
+              - not_null
+          - name: order_status
+            description: "Order lifecycle status, e.g. delivered, shipped, canceled."
+          - name: order_purchase_timestamp
+            description: Timestamp when the order was placed.
+          - name: order_approved_at
+            description: Timestamp when payment was approved.
+          - name: order_delivered_carrier_date
+            description: Timestamp when the order was handed to the logistics carrier.
+          - name: order_delivered_customer_date
+            description: Timestamp when the order reached the customer. Null if undelivered.
+          - name: order_estimated_delivery_date
+            description: Estimated delivery date shown to the customer at purchase time.
+
       - name: customers
+        description: One row per customer record (note - a person may have multiple customer_id values across orders).
+        columns:
+          - name: customer_id
+            description: Primary key, unique per order placed.
+            tests:
+              - unique
+              - not_null
+          - name: customer_unique_id
+            description: Stable identifier for the actual person across multiple orders.
+          - name: customer_zip_code_prefix
+            description: First 5 digits of the customer's ZIP code.
+          - name: customer_city
+            description: Customer's city of residence.
+          - name: customer_state
+            description: Two-letter Brazilian state code.
+
       - name: order_items
+        description: Line-item level detail — one row per product within an order.
+        columns:
+          - name: order_id
+            description: Foreign key to orders.
+            tests:
+              - not_null
+          - name: order_item_id
+            description: Sequence number of the item within the order.
+          - name: product_id
+            description: Foreign key to products.
+            tests:
+              - not_null
+          - name: seller_id
+            description: Foreign key to sellers.
+            tests:
+              - not_null
+          - name: shipping_limit_date
+            description: Seller's shipping deadline for this item.
+          - name: price
+            description: Item price in BRL, excluding freight.
+          - name: freight_value
+            description: Shipping cost for this item in BRL.
+
       - name: order_payments
+        description: Payment transactions per order. An order can have multiple payment rows (installments or split payments).
+        columns:
+          - name: order_id
+            description: Foreign key to orders.
+            tests:
+              - not_null
+          - name: payment_sequential
+            description: Sequence number when multiple payment methods are used.
+          - name: payment_type
+            description: "Payment method, e.g. credit_card, boleto, voucher."
+          - name: payment_installments
+            description: Number of installments chosen by the customer.
+          - name: payment_value
+            description: Amount paid in this transaction, in BRL.
+
       - name: order_reviews
+        description: Customer review submitted after delivery. Not every order has a review.
+        columns:
+          - name: review_id
+            description: Primary key for the review.
+            tests:
+              - unique
+          - name: order_id
+            description: Foreign key to orders.
+            tests:
+              - not_null
+          - name: review_score
+            description: Star rating from 1 to 5.
+          - name: review_comment_title
+            description: Optional short title left by the customer.
+          - name: review_comment_message
+            description: Optional free-text review body.
+          - name: review_creation_date
+            description: Date the review request was sent.
+          - name: review_answer_timestamp
+            description: Date the customer submitted the review.
+
       - name: products
+        description: Product catalog with category and physical dimensions.
+        columns:
+          - name: product_id
+            description: Primary key for the product.
+            tests:
+              - unique
+              - not_null
+          - name: product_category_name
+            description: Category name in Portuguese. Joined to category_translation for English.
+          - name: product_name_length
+            description: Character count of the product name.
+          - name: product_description_length
+            description: Character count of the product description.
+          - name: product_photos_qty
+            description: Number of photos in the product listing.
+          - name: product_weight_g
+            description: Product weight in grams.
+          - name: product_length_cm
+            description: Product length in centimeters.
+          - name: product_height_cm
+            description: Product height in centimeters.
+          - name: product_width_cm
+            description: Product width in centimeters.
+
       - name: sellers
+        description: Marketplace sellers who fulfill order items.
+        columns:
+          - name: seller_id
+            description: Primary key for the seller.
+            tests:
+              - unique
+              - not_null
+          - name: seller_zip_code_prefix
+            description: First 5 digits of the seller's ZIP code.
+          - name: seller_city
+            description: Seller's city of operation.
+          - name: seller_state
+            description: Two-letter Brazilian state code.
+
       - name: geolocation
+        description: >
+          ZIP code to latitude/longitude lookup. Contains multiple rows
+          per ZIP code prefix (~52 on average) — must be deduplicated
+          downstream in staging before joining to customers or sellers.
+        columns:
+          - name: geolocation_zip_code_prefix
+            description: First 5 digits of a Brazilian ZIP code. NOT unique in this raw table.
+          - name: geolocation_lat
+            description: Latitude reading for this ZIP code.
+          - name: geolocation_lng
+            description: Longitude reading for this ZIP code.
+          - name: geolocation_city
+            description: City name associated with this ZIP code.
+          - name: geolocation_state
+            description: Two-letter Brazilian state code.
+
       - name: category_translation
+        description: Lookup table mapping Portuguese product category names to English.
+        columns:
+          - name: product_category_name
+            description: Category name in Portuguese. Joins to products.product_category_name.
+            tests:
+              - unique
+          - name: product_category_name_english
+            description: English translation of the category name.
