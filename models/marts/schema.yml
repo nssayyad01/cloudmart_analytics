@@ -1,0 +1,191 @@
+version: 2
+
+models:
+
+  - name: fct_orders
+    description: >
+      Gold layer fact table — one row per order. Combines order status
+      and delivery timing from stg_orders, aggregated revenue and item
+      counts from int_orders_enriched, average review score, and the
+      primary payment method (payment_sequential = 1). This is the
+      central table for the Sales dashboard and joins to dim_customers
+      for customer-level analysis.
+    columns:
+      - name: order_id
+        description: Primary key for the order.
+        tests:
+          - unique
+          - not_null
+      - name: customer_id
+        description: Foreign key to dim_customers.
+        tests:
+          - not_null
+      - name: order_status
+        description: "Order lifecycle status, e.g. delivered, shipped, canceled."
+        tests:
+          - not_null
+      - name: purchased_at
+        description: Timestamp when the order was placed.
+        tests:
+          - not_null
+      - name: approved_at
+        description: Timestamp when payment was approved.
+      - name: shipped_at
+        description: Timestamp when the order was handed to the carrier.
+      - name: delivered_at
+        description: Timestamp when the order reached the customer. Null if undelivered.
+      - name: estimated_delivery_at
+        description: Estimated delivery date shown to the customer at purchase.
+      - name: delivery_days
+        description: Days between purchase and delivery. Null if not yet delivered.
+      - name: is_on_time
+        description: True if delivered on or before estimated date. Null if undelivered.
+      - name: revenue
+        description: Sum of item prices for this order, excluding freight, in BRL.
+      - name: freight_revenue
+        description: Sum of freight costs for all items in this order, in BRL.
+      - name: total_revenue
+        description: Total order value including freight, in BRL.
+      - name: item_count
+        description: Number of line items in this order.
+      - name: avg_review_score
+        description: Average review score (1-5). Null if no review was submitted.
+      - name: payment_type
+        description: "Primary payment method, e.g. credit_card, boleto, voucher."
+      - name: payment_installments
+        description: Number of installments chosen by the customer.
+      - name: payment_value
+        description: Value of the primary payment transaction in BRL.
+
+  - name: fct_order_items
+    description: >
+      Gold layer fact table — one row per product line item within an
+      order. Finer grain than fct_orders. Used for product-level and
+      seller-level analysis (e.g. revenue by category, top sellers by
+      GMV). Filtered to items belonging to orders that passed the
+      2017+ date filter upstream in stg_orders via INNER JOIN.
+    columns:
+      - name: order_id
+        description: Foreign key to fct_orders.
+        tests:
+          - not_null
+      - name: order_item_id
+        description: Sequence number of the item within the order.
+        tests:
+          - not_null
+      - name: product_id
+        description: Foreign key to dim_products.
+        tests:
+          - not_null
+      - name: seller_id
+        description: Foreign key to dim_sellers.
+        tests:
+          - not_null
+      - name: customer_id
+        description: Denormalized from fct_orders for convenience in item-level queries.
+      - name: purchased_at
+        description: Timestamp of the order this item belongs to.
+      - name: order_status
+        description: Status of the order this item belongs to.
+      - name: price
+        description: Item price in BRL, excluding freight.
+        tests:
+          - not_null
+      - name: freight_value
+        description: Freight cost for this item in BRL.
+      - name: total_item_value
+        description: price + freight_value, the full cost of this line item in BRL.
+      - name: product_category
+        description: >
+          English product category name from dim_products. Never null —
+          falls back through Portuguese name to 'unknown'.
+      - name: seller_city
+        description: City of the seller who fulfilled this item.
+      - name: seller_state
+        description: State of the seller who fulfilled this item.
+
+  - name: dim_customers
+    description: >
+      Gold layer dimension table — one row per customer_id, enriched
+      with average lat/lng coordinates for their ZIP code via LEFT JOIN
+      to stg_geolocation. Joins to fct_orders on customer_id. Important:
+      customer_id is unique per order placed, not per person.
+      Use customer_unique_id to identify the same person across orders.
+    columns:
+      - name: customer_id
+        description: Primary key — unique per order placed, not per person.
+        tests:
+          - unique
+          - not_null
+      - name: customer_unique_id
+        description: >
+          Stable identifier for the actual person across multiple orders.
+          Use this for repeat customer rate and customer lifetime value
+          calculations, not customer_id.
+        tests:
+          - not_null
+      - name: city
+        description: Customer city, casing normalized with INITCAP.
+      - name: state
+        description: Two-letter Brazilian state code.
+      - name: zip_code
+        description: First 5 digits of the customer ZIP code.
+      - name: latitude
+        description: Average latitude for the customer ZIP code. Null if no geolocation match.
+      - name: longitude
+        description: Average longitude for the customer ZIP code. Null if no geolocation match.
+
+  - name: dim_products
+    description: >
+      Gold layer dimension table — one row per product, with category
+      translated to English via int_products_translated. The category
+      column is never null (falls back to Portuguese, then 'unknown').
+      Joins to fct_order_items on product_id.
+    columns:
+      - name: product_id
+        description: Primary key for the product.
+        tests:
+          - unique
+          - not_null
+      - name: category
+        description: >
+          English product category name. Never null — COALESCE fallback
+          ensures every product has a usable category label.
+        tests:
+          - not_null
+      - name: product_weight_g
+        description: Product weight in grams.
+      - name: product_length_cm
+        description: Product length in centimeters.
+      - name: product_height_cm
+        description: Product height in centimeters.
+      - name: product_width_cm
+        description: Product width in centimeters.
+      - name: product_photos_qty
+        description: >
+          Number of photos in the product listing. Kept as a potential
+          analysis dimension — products with more photos may correlate
+          with higher review scores or sales.
+
+  - name: dim_sellers
+    description: >
+      Gold layer dimension table — one row per seller, enriched with
+      average lat/lng for their ZIP code via LEFT JOIN to stg_geolocation.
+      Structurally mirrors dim_customers since both are location entities.
+      Joins to fct_order_items on seller_id.
+    columns:
+      - name: seller_id
+        description: Primary key for the seller.
+        tests:
+          - unique
+          - not_null
+      - name: city
+        description: Seller city, casing normalized with INITCAP.
+      - name: state
+        description: Two-letter Brazilian state code.
+      - name: zip_code
+        description: First 5 digits of the seller ZIP code.
+      - name: latitude
+        description: Average latitude for the seller ZIP code. Null if no geolocation match.
+      - name: longitude
+        description: Average longitude for the seller ZIP code. Null if no geolocation match.
